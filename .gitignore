@@ -3,7 +3,7 @@
 .env.local
 
 # Outputs
-outputs/*.json
+outputs/**/*.json
 !outputs/.gitkeep
 
 # Checkpoints
@@ -34,3 +34,9 @@ MANIFEST
 venv/
 env/
 ENV/
+
+# Temp and Tests
+test_batch/
+audio_chunks/
+temp_chunks/
+debug_batch.py

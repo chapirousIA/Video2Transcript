@@ -35,6 +35,135 @@ document.addEventListener('DOMContentLoaded', function () {
         step.classList.remove('active');
     }
 
+    // Mode toggle logic
+    window.toggleMode = function () {
+        const mode = document.querySelector('input[name="mode"]:checked').value;
+        const groupFile = document.getElementById('group-file');
+        const groupFolder = document.getElementById('group-folder');
+        const fileInput = document.getElementById('video');
+        const folderInput = document.getElementById('folderPath');
+
+        if (mode === 'single') {
+            groupFile.style.display = 'block';
+            groupFolder.style.display = 'none';
+            fileInput.required = true;
+            folderInput.required = false;
+            folderInput.value = ''; // Clear folder path
+        } else {
+            groupFile.style.display = 'none';
+            groupFolder.style.display = 'block';
+            fileInput.required = false;
+            fileInput.value = ''; // Clear file selection
+            folderInput.required = true;
+        }
+    }
+
+    // Browse folder function
+    window.browseFolder = function () {
+        const btn = document.querySelector('button[onclick="browseFolder()"]');
+        const originalText = btn.textContent;
+        btn.textContent = 'Opening...';
+
+        fetch('/browse')
+            .then(response => response.json())
+            .then(data => {
+                if (data.path) {
+                    document.getElementById('folderPath').value = data.path;
+                    // Show scan button when folder is selected
+                    document.getElementById('scan-btn').style.display = 'inline-block';
+                }
+            })
+            .catch(err => console.error('Error browsing:', err))
+            .finally(() => {
+                btn.textContent = originalText;
+            });
+    }
+
+    // Scan folder function
+    window.scanFolder = function () {
+        const folderPath = document.getElementById('folderPath').value;
+        if (!folderPath) {
+            alert('Please select a folder first');
+            return;
+        }
+
+        const scanBtn = document.getElementById('scan-btn');
+        scanBtn.textContent = 'Scanning...';
+        scanBtn.disabled = true;
+
+        const formData = new FormData();
+        formData.append('folderPath', folderPath);
+
+        fetch('/scan', {
+            method: 'POST',
+            body: formData
+        })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    displayFileList(data.files, data.total);
+                } else {
+                    alert('Error scanning folder: ' + (data.error || 'Unknown error'));
+                }
+            })
+            .catch(error => {
+                console.error('Error scanning:', error);
+                alert('Error scanning folder: ' + error);
+            })
+            .finally(() => {
+                scanBtn.textContent = '🔍 Scan';
+                scanBtn.disabled = false;
+            });
+    }
+
+    // Display file list
+    function displayFileList(files, total) {
+        const fileList = document.getElementById('file-list');
+        const fileCount = document.getElementById('file-count');
+        const container = document.getElementById('file-list-container');
+
+        fileCount.textContent = total;
+
+        // Build file list HTML
+        let html = '<table style="width: 100%; border-collapse: collapse;">';
+        html += '<thead><tr style="background: #f0f0f0;"><th style="padding: 8px; text-align: left;">File</th><th style="padding: 8px; text-align: right;">Size</th><th style="padding: 8px; text-align: center;">Status</th></tr></thead>';
+        html += '<tbody>';
+
+        files.forEach((file, index) => {
+            const statusBadge = file.processed
+                ? '<span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px;">✓ Done</span>'
+                : '<span style="background: #6c757d; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px;">Pending</span>';
+
+            html += `<tr style="border-bottom: 1px solid #ddd;" id="file-row-${index}">`;
+            html += `<td style="padding: 8px; color: #000;">${file.name}</td>`;
+            html += `<td style="padding: 8px; text-align: right; color: #000;">${file.size_mb} MB</td>`;
+            html += `<td style="padding: 8px; text-align: center;" id="file-status-${index}">${statusBadge}</td>`;
+            html += '</tr>';
+        });
+
+        html += '</tbody></table>';
+        container.innerHTML = html;
+        fileList.style.display = 'block';
+    }
+
+    // Stop batch processing
+    window.stopBatch = function () {
+        if (!confirm('Are you sure you want to stop batch processing?')) {
+            return;
+        }
+
+        fetch('/stop', {
+            method: 'POST'
+        })
+            .then(response => response.json())
+            .then(data => {
+                console.log('Stop signal sent:', data);
+            })
+            .catch(error => {
+                console.error('Error stopping batch:', error);
+            });
+    }
+
     form.addEventListener('submit', function (e) {
         e.preventDefault();
 
@@ -42,17 +171,23 @@ document.addEventListener('DOMContentLoaded', function () {
         resetSteps();
         progressFill.style.width = '0%';
         progressPercentage.textContent = '0%';
-        progressStatus.textContent = 'Ready to start';
+        progressStatus.textContent = 'Starting...';
         progressContainer.style.display = 'block';
         resultsDiv.style.display = 'none';
         downloadLink.style.display = 'none';
         errorMessageDiv.style.display = 'none';
 
         const formData = new FormData(form);
-        const videoFile = formData.get('video');
-        const language = formData.get('language');
 
-        console.log('Processing video:', videoFile.name, 'in language:', language);
+        // Remove empty fields based on mode to keep request clean
+        const mode = document.querySelector('input[name="mode"]:checked').value;
+        if (mode === 'single') {
+            formData.delete('folderPath');
+        } else {
+            formData.delete('video');
+        }
+
+        console.log('Processing mode:', mode);
 
         // Connect to SSE for real progress updates
         connectToProgressStream(formData);
@@ -79,6 +214,51 @@ document.addEventListener('DOMContentLoaded', function () {
                     progressFill.style.width = '0%';
                     progressPercentage.textContent = '0%';
                     progressContainer.style.display = 'block';
+                    // Show stop button for batch mode
+                    const mode = document.querySelector('input[name="mode"]:checked').value;
+                    if (mode === 'batch') {
+                        document.getElementById('stop-btn').style.display = 'inline-block';
+                        document.getElementById('process-btn').disabled = true;
+                    }
+                    break;
+
+                case 'file_start':
+                    // Update status to show current file
+                    if (data.payload) {
+                        progressStatus.textContent = `[${data.payload.index}/${data.payload.total}] Processing: ${data.payload.file} (${data.payload.size_mb} MB)`;
+                        progressFill.style.width = data.progress + '%';
+                        progressPercentage.textContent = data.progress + '%';
+                        // Highlight current file in list
+                        updateFileStatus(data.payload.index - 1, 'processing');
+                    }
+                    break;
+
+                case 'file_complete':
+                    // Mark file as complete (green)
+                    if (data.payload) {
+                        updateFileStatus(data.payload.index - 1, 'complete');
+                        progressFill.style.width = data.progress + '%';
+                        progressFill.style.background = '#28a745'; // Green
+                        progressPercentage.textContent = data.progress + '%';
+                        // Reset to normal color after a moment
+                        setTimeout(() => {
+                            progressFill.style.background = '';
+                        }, 1000);
+                    }
+                    break;
+
+                case 'file_failed':
+                    // Mark file as failed
+                    if (data.payload) {
+                        updateFileStatus(data.payload.index - 1, 'failed');
+                    }
+                    break;
+
+                case 'file_skipped':
+                    // File was skipped (already processed)
+                    if (data.payload) {
+                        updateFileStatus(data.payload.index - 1, 'skipped');
+                    }
                     break;
 
                 case 'progress':
@@ -103,6 +283,10 @@ document.addEventListener('DOMContentLoaded', function () {
                     progressPercentage.textContent = '100%';
                     progressStatus.textContent = data.message;
 
+                    // Hide stop button, enable process button
+                    document.getElementById('stop-btn').style.display = 'none';
+                    document.getElementById('process-btn').disabled = false;
+
                     // Complete all steps
                     [stepExtract, stepConvert, stepTranscribe, stepTranslate].forEach(step => {
                         completeStep(step);
@@ -112,7 +296,8 @@ document.addEventListener('DOMContentLoaded', function () {
                     setTimeout(() => {
                         progressContainer.style.display = 'none';
                         resultsDiv.style.display = 'block';
-                        messageP.textContent = 'Processing complete!';
+                        // Use the message from backend (Process X, Skipped Y)
+                        messageP.textContent = data.message || 'Processing complete!';
                         // Set download link from payload
                         if (data.payload && data.payload.download_url) {
                             downloadLink.href = data.payload.download_url;
@@ -127,9 +312,35 @@ document.addEventListener('DOMContentLoaded', function () {
                     errorMessageDiv.textContent = data.message;
                     errorMessageDiv.style.display = 'block';
                     progressContainer.style.display = 'none';
+                    // Hide stop button, enable process button
+                    document.getElementById('stop-btn').style.display = 'none';
+                    document.getElementById('process-btn').disabled = false;
                     eventSource.close();
                     break;
             }
+        };
+
+        // Helper function to update file status in the list
+        function updateFileStatus(index, status) {
+            const statusCell = document.getElementById(`file-status-${index}`);
+            if (!statusCell) return;
+
+            let badge = '';
+            switch (status) {
+                case 'processing':
+                    badge = '<span style="background: #007bff; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px;">⏳ Processing...</span>';
+                    break;
+                case 'complete':
+                    badge = '<span style="background: #28a745; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px;">✓ Done</span>';
+                    break;
+                case 'failed':
+                    badge = '<span style="background: #dc3545; color: white; padding: 2px 8px; border-radius: 3px; font-size: 11px;">✗ Failed</span>';
+                    break;
+                case 'skipped':
+                    badge = '<span style="background: #ffc107; color: black; padding: 2px 8px; border-radius: 3px; font-size: 11px;">⊘ Skipped</span>';
+                    break;
+            }
+            statusCell.innerHTML = badge;
         };
 
         eventSource.onerror = function (event) {

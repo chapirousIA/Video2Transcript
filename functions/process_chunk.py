@@ -4,16 +4,18 @@ from functions.convertedwav_to_transcript import transcribe
 from functions.transcript_lan_covert import translate_list
 from typing import List, Dict
 
-def process_single_chunk(chunk_path: str, target_language: str = "bengali") -> List[Dict]:
+def process_single_chunk(chunk_path: str, target_language: str = "bengali", chunk_index: int = 0, nominal_duration: int = 0) -> List[Dict]:
     """
     Process a single audio chunk for transcription and translation.
 
     Args:
         chunk_path: Path to the audio chunk file
         target_language: Language for translation
+        chunk_index: The index of this chunk (for ID and timing)
+        nominal_duration: The duration that preceded this chunk (usually chunk_index * duration)
 
     Returns:
-        Translated transcript for this chunk
+        Translated transcript for this chunk with absolute timestamps
     """
     try:
         print(f"Processing chunk: {chunk_path}")
@@ -22,11 +24,19 @@ def process_single_chunk(chunk_path: str, target_language: str = "bengali") -> L
         converted_wav = wav_to_16kwav(chunk_path)
 
         # Transcribe with error handling for long chunks
-        transcript = transcribe(converted_wav)
+        transcript_text = transcribe(converted_wav)
 
-        if not transcript:
+        if not transcript_text:
             print(f"No transcript found for chunk: {chunk_path}")
             return []
+
+        # Convert plain text to segments format for compatibility
+        # Get actual duration of the converted chunk to set proper 'end' time
+        from functions.process_long_video import get_audio_duration
+        chunk_duration = get_audio_duration(converted_wav)
+        
+        # Since we're now getting plain text, create a single segment covering the whole chunk
+        transcript = [{'id': 0, 'text': transcript_text, 'start': 0, 'end': chunk_duration}]
 
         # Skip translation if text is empty
         texts = [entry['text'] for entry in transcript]
@@ -46,12 +56,13 @@ def process_single_chunk(chunk_path: str, target_language: str = "bengali") -> L
                 batch_translations = translate_list(batch, target_language)
                 all_translations.extend(batch_translations)
 
-        # Combine results
+        # Combine results with ABSOLUTE timing
+        chunk_offset = chunk_index * nominal_duration
         chunk_result = [
             {
-                "id": entry['id'],
-                "start": entry['start'],
-                "end": entry['end'],
+                "id": f"{chunk_index}_{i}",
+                "start": chunk_offset + entry['start'],
+                "end": chunk_offset + entry['end'],
                 "text": all_translations[i] if i < len(all_translations) else entry['text']
             }
             for i, entry in enumerate(transcript)
@@ -76,6 +87,7 @@ def process_single_chunk(chunk_path: str, target_language: str = "bengali") -> L
 def combine_chunks_results(chunks_results: List[List[Dict]]) -> List[Dict]:
     """
     Combine results from all chunks into a single transcript.
+    The chunks are already pre-processed with absolute IDs and timings.
 
     Args:
         chunks_results: List of results from each chunk
@@ -84,19 +96,13 @@ def combine_chunks_results(chunks_results: List[List[Dict]]) -> List[Dict]:
         Combined transcript
     """
     combined = []
-    chunk_offset = 0
+    
+    # Simple concatenation as chunks already have absolute timing/IDs
+    for chunk_result in chunks_results:
+        if chunk_result:
+            combined.extend(chunk_result)
 
-    for chunk_index, chunk_result in enumerate(chunks_results):
-        if not chunk_result:
-            continue
-
-        # Add chunk index to avoid ID conflicts
-        for entry in chunk_result:
-            entry['id'] = f"{chunk_index}_{entry['id']}"
-            entry['start'] += chunk_offset
-            entry['end'] += chunk_offset
-
-        combined.extend(chunk_result)
-        chunk_offset += max([entry['end'] for entry in chunk_result]) if chunk_result else 0
-
+    # Sort by start time just in case they were processed out of order (e.g. parallel processing)
+    combined.sort(key=lambda x: x['start'])
+    
     return combined

@@ -49,7 +49,8 @@ def process_video_to_transcript(
     video_path: str,
     target_language: str = "bengali",
     use_chunks: bool = True,
-    chunk_duration: int = 600  # 10 minutes default
+    chunk_duration: int = None,  # Auto-calculated if None
+    suppress_events: bool = False  # NEW: suppress progress events for batch mode
 ) -> List[Dict]:
     """
     Convert video to translated transcript with chunk processing for long videos.
@@ -58,44 +59,66 @@ def process_video_to_transcript(
         video_path: Path to input video file
         target_language: Target language for translation
         use_chunks: Whether to use chunk processing (default: True)
-        chunk_duration: Duration of each chunk in seconds (default: 600 = 10 min)
+        chunk_duration: Duration of each chunk in seconds (auto-calculated if None)
+        suppress_events: If True, suppress start/completed events (for batch mode)
 
     Returns:
         List of dictionaries containing transcript with translations
     """
     print(f"process_video_to_transcript called with: {video_path}, {target_language}")
 
-    # Send start event
-    progress_event("start", f"Starting processing for {os.path.basename(video_path)}", 0)
+    # Send start event (unless suppressed for batch)
+    if not suppress_events:
+        progress_event("start", f"Starting processing for {os.path.basename(video_path)}", 0)
 
     # Get video duration to decide if we need chunks
     try:
         from moviepy.editor import VideoFileClip
-        progress_event("progress", "Analyzing video duration", 10)
+        if not suppress_events:
+            progress_event("progress", "Analyzing video duration", 10)
 
         with VideoFileClip(video_path) as video:
             video_duration = video.duration
-            print(f"Video duration: {video_duration:.2f} seconds")
-            progress_event("progress", f"Video duration: {video_duration:.2f} seconds", 20)
+            print(f"Video duration: {video_duration:.2f} seconds ({video_duration/60:.1f} minutes)")
+            if not suppress_events:
+                progress_event("progress", f"Video duration: {video_duration:.2f} seconds", 20)
 
-        # Use chunks for videos longer than 15 minutes
-        if use_chunks and video_duration > 900:
-            print(f"Video duration: {video_duration:.2f} seconds - Using chunk processing")
-            progress_event("progress", "Video is long, using chunk processing", 25)
-            result = process_video_with_chunks(video_path, target_language, chunk_duration)
+        # ADAPTIVE CHUNK SIZING based on video length
+        if chunk_duration is None:
+            if video_duration <= 300:  # <= 5 minutes
+                chunk_duration = 60  # 1 minute chunks
+            elif video_duration <= 1800:  # <= 30 minutes
+                chunk_duration = 120  # 2 minute chunks
+            elif video_duration <= 3600:  # <= 1 hour
+                chunk_duration = 180  # 3 minute chunks
+            else:  # > 1 hour (long videos)
+                chunk_duration = 240  # 4 minute chunks
+            
+            print(f"[ADAPTIVE] Auto-selected chunk duration: {chunk_duration}s for {video_duration/60:.1f}min video")
+
+        # Use chunks for videos longer than 1 minute (to avoid Groq API size limits)
+        if use_chunks and video_duration > 60:
+            print(f"Video duration: {video_duration:.2f} seconds - Using chunk processing (chunks: {chunk_duration}s)")
+            if not suppress_events:
+                progress_event("progress", f"Video is long, using {chunk_duration}s chunks", 25)
+            result = process_video_with_chunks(video_path, target_language, chunk_duration, suppress_events)
         else:
             print(f"Video duration: {video_duration:.2f} seconds - Processing as single file")
-            progress_event("progress", "Processing as single file", 25)
+            if not suppress_events:
+                progress_event("progress", "Processing as single file", 25)
             result = process_video_single(video_path, target_language)
 
-        progress_event("completed", "Processing completed successfully", 100)
+        # Only send completed event if not in batch mode
+        if not suppress_events:
+            progress_event("completed", "Processing completed successfully", 100)
         return result
 
     except Exception as e:
         print(f"Error getting video duration: {e}")
         import traceback
         print(traceback.format_exc())
-        progress_event("error", f"Error: {str(e)}", -1)
+        if not suppress_events:
+            progress_event("error", f"Error: {str(e)}", -1)
         # Fallback to single file processing
         return process_video_single(video_path, target_language)
 
@@ -112,10 +135,15 @@ def process_video_single(video_path: str, target_language: str) -> List[Dict]:
         converted_wav = wav_to_16kwav(wav_file)
 
         progress_event("progress", "Transcribing audio with Whisper", 60)
-        transcript = transcribe(converted_wav)
+        transcript_text = transcribe(converted_wav)
 
-        if not transcript:
+        if not transcript_text:
             raise ValueError("Transcription failed or returned empty result")
+
+        # Convert plain text to segments format for compatibility
+        from functions.process_long_video import get_audio_duration
+        duration = get_audio_duration(converted_wav)
+        transcript = [{'id': 0, 'text': transcript_text, 'start': 0, 'end': duration}]
 
         # Extract texts and translate
         progress_event("progress", "Translating transcript", 80)
@@ -150,30 +178,46 @@ def process_video_single(video_path: str, target_language: str) -> List[Dict]:
 def process_video_with_chunks(
     video_path: str,
     target_language: str,
-    chunk_duration: int = 600
+    chunk_duration: int = 600,
+    suppress_events: bool = False
 ) -> List[Dict]:
     """Process long video using chunking strategy."""
     temp_dir = None
     all_results = []
 
     try:
-        # Process video into chunks
+        # Process video into chunks directly (returns None for main_audio_path)
         main_audio_path, chunk_paths = process_video_long(video_path, chunk_duration)
 
-        # Create temporary directory
+        # Create temporary directory for other needs if any
         temp_dir = tempfile.mkdtemp()
 
-        print(f"Processing {len(chunk_paths)} chunks...")
+        print(f"Processing {len(chunk_paths)} chunks (approx {chunk_duration}s cada)...")
 
         # Process each chunk with progress tracking
+        import re
         for i, chunk_path in enumerate(chunk_paths):
-            print(f"Processing chunk {i+1}/{len(chunk_paths)}")
-            progress_event("progress", f"Processing chunk {i+1}/{len(chunk_paths)}",
-                          int(30 + (40 * (i + 1) / len(chunk_paths))))
+            print(f"Processing chunk {i+1}/{len(chunk_paths)}: {chunk_path}")
+            if not suppress_events:
+                progress_event("progress", f"Processing chunk {i+1}/{len(chunk_paths)}",
+                               int(30 + (60 * (i + 1) / len(chunk_paths))))
 
-            # Process individual chunk
-            chunk_result = process_single_chunk(chunk_path, target_language)
+            # Extract real chunk index from filename (e.g., chunk_013.wav -> 13)
+            # to ensure correct absolute timing even if some chunks failed to extract
+            match = re.search(r'chunk_(\d+)', os.path.basename(chunk_path))
+            real_chunk_idx = int(match.group(1)) if match else i
+            
+            # Process individual chunk with absolute offset
+            chunk_result = process_single_chunk(chunk_path, target_language, real_chunk_idx, chunk_duration)
             all_results.append(chunk_result)
+
+            # DELETE CHUNK FILE immediately after processing to save space (crucial for 3h videos)
+            try:
+                if os.path.exists(chunk_path):
+                    os.remove(chunk_path)
+                    print(f"Deleted processed chunk: {chunk_path}")
+            except Exception as e:
+                print(f"Warning: Could not delete chunk {chunk_path}: {e}")
 
             # Small delay between chunks to prevent overload
             if i < len(chunk_paths) - 1:  # Don't delay after last chunk
@@ -182,11 +226,17 @@ def process_video_with_chunks(
 
         # Combine all chunk results
         final_result = combine_chunks_results(all_results)
+        
+        # Determine number of non-empty chunks
+        filled_chunks = sum(1 for r in all_results if r)
+        print(f"[PROCESS] Finished. {filled_chunks}/{len(chunk_paths)} chunks processed successfully.")
 
         return final_result
 
     except Exception as e:
         print(f"Error processing video with chunks: {e}")
+        import traceback
+        traceback.print_exc()
         return []
 
     finally:

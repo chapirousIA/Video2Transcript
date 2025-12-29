@@ -1,43 +1,64 @@
 <!-- templates/index.html -->
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Video to Transcript</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
+
 <body>
     <div class="container">
         <h1>Video to Transcript</h1>
         <form id="upload-form" enctype="multipart/form-data">
-            <div class="form-group">
+            <!-- Mode Selection -->
+            <div class="form-group" style="text-align: center; margin-bottom: 20px;">
+                <label style="display:inline; margin-right: 15px;">
+                    <input type="radio" name="mode" value="single" checked onchange="toggleMode()"> Single File
+                </label>
+                <label style="display:inline;">
+                    <input type="radio" name="mode" value="batch" onchange="toggleMode()"> Batch Folder
+                </label>
+            </div>
+
+            <!-- Single File Input -->
+            <div class="form-group" id="group-file">
                 <label for="video">Upload Video (MP4, AVI, MOV, MKV, WMV, FLV, WEBM, TS, M4V, 3GP):</label>
-                <input type="file" id="video" name="video" accept=".mp4,.avi,.mov,.mkv,.wmv,.flv,.webm,.ts,.m4v,.3gp" required>
+                <input type="file" id="video" name="video" accept=".mp4,.avi,.mov,.mkv,.wmv,.flv,.webm,.ts,.m4v,.3gp">
             </div>
-            <div class="form-group">
-                <label for="language">Select Language:</label>
-                <select id="language" name="language">
-                    <option value="skip_translation">Original Audio (No Translation)</option>
-                    <option value="bengali">Bengali</option>
-                    <option value="english">English</option>
-                    <option value="hindi">Hindi</option>
-                    <option value="spanish">Spanish</option>
-                    <option value="french">French</option>
-                    <option value="portuguese">Portuguese</option>
-                    <option value="portuguese-br">Português-Br</option>
-                    <option value="german">German</option>
-                    <option value="russian">Russian</option>
-                    <option value="italian">Italian</option>
-                    <option value="dutch">Dutch</option>
-                    <option value="chinese (Simplified)">Chinese(Simplified)</option>
-                    <option value="japanese">Japanese</option>
-                    <option value="korean">Korean</option>
-                    <option value="arabic">Arabic</option>
-                    <!-- Add more languages as needed -->
-                </select>
+
+            <!-- Batch Folder Input -->
+            <div class="form-group" id="group-folder" style="display: none;">
+                <label for="folderPath">Local Folder Path:</label>
+                <div style="display: flex; gap: 10px; margin-bottom: 10px;">
+                    <input type="text" id="folderPath" name="folderPath" placeholder="C:\Videos" style="flex-grow: 1;">
+                    <button type="button" onclick="browseFolder()" class="btn"
+                        style="width: auto; margin: 0; padding: 10px 20px;">📂 Browse</button>
+                    <button type="button" id="scan-btn" onclick="scanFolder()" class="btn"
+                        style="width: auto; margin: 0; padding: 10px 20px; display: none;">🔍 Scan</button>
+                </div>
+
+                <!-- File List Display -->
+                <div id="file-list" style="display: none; margin-top: 15px;">
+                    <h4 style="margin-bottom: 10px;">Found Videos (<span id="file-count">0</span>)</h4>
+                    <div id="file-list-container"
+                        style="max-height: 300px; overflow-y: auto; border: 1px solid #ddd; padding: 10px; border-radius: 4px; background: #f9f9f9;">
+                        <!-- Files will be listed here -->
+                    </div>
+                </div>
             </div>
-            <button type="submit" class="btn">Process Video</button>
+
+            <!-- Hidden Language Field (Defaults to Skip Translation) -->
+            <input type="hidden" name="language" value="skip_translation">
+
+            <!-- Process and Stop Buttons -->
+            <div style="display: flex; gap: 10px;">
+                <button type="submit" id="process-btn" class="btn">Process Video</button>
+                <button type="button" id="stop-btn" onclick="stopBatch()" class="btn"
+                    style="display: none; background: #dc3545;">⏹️ Stop</button>
+            </div>
         </form>
 
         <div class="progress-container" style="display: none;">
@@ -67,4 +88,5 @@
 
     <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
+
 </html>

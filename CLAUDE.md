@@ -151,9 +151,9 @@ Bengali, English, Hindi, Spanish, French, Portuguese, Português-Br, German, Rus
 ]
 ```
 
-**⚠️ IMPORTANTE**: A API key está hardcoded no arquivo e deve ser configurada:
-```python
-client = Groq(api_key="your_groq_api_key_here")
+**IMPORTANTE**: A API key deve ser configurada em um arquivo `.env` na raiz do projeto:
+```
+GROQ_API_KEY=sua_chave_aqui
 ```
 
 ---
@@ -386,7 +386,7 @@ Para vídeos com chunks, os IDs incluem o índice do chunk: `"0_0"`, `"0_1"`, `"
 
 # Pontos de Atenção
 
-1. **API Key hardcoded**: A chave da Groq está exposta no código ([functions/convertedwav_to_transcript.py:4](functions/convertedwav_to_transcript.py#L4))
+1. **Segurança**: A chave da Groq é carregada de via variáveis de ambiente (`.env`).
 2. **SSE não implementado**: O módulo `progress_events.py` existe mas não é utilizado; o frontend usa simulação
 3. **Bug no event_stream**: Variável `event_type` não definida na linha 34
 4. **Limpeza de arquivos**: Arquivos temporários são deletados, mas pode haver residual em casos de erro
